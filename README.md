@@ -57,11 +57,17 @@ HuggingFace cache; the status bar shows progress. After that, startup is fast.
 
 ## Usage
 
-- **🎤 Talk** — click, speak, and stop talking; recording ends automatically
+- **Talk** — click, speak, and stop talking; recording ends automatically
   after ~1.2s of silence and the message sends. Click again to stop early.
-- **🔊 Speaking** — click the button mid-reply to interrupt the voice.
+  While you speak, a live transcript of what's being heard appears in the
+  text box.
+- **Model picker** — the dropdown at the top lists every chat model loaded
+  in LM Studio; switch models between messages (conversation carries over).
+- **Speaking** — replies start being spoken once ~30 words have streamed in
+  (at a sentence boundary), not after the full reply. Click the button
+  mid-speech to interrupt.
 - **Text box** — type and press Enter as a no-microphone fallback.
-- **🔊 voice replies** — uncheck for text-only responses.
+- **Voice replies** — uncheck for text-only responses.
 - **Clear** — wipe the conversation history.
 
 ## Configuration
@@ -70,10 +76,12 @@ Everything tunable lives in [config.py](config.py):
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `MODEL_ID` | `google/gemma-4-e4b` | LM Studio model to chat with |
+| `MODEL_ID` | `google/gemma-4-e4b` | Preferred model at startup (UI picker overrides) |
 | `WHISPER_MODEL` | `base.en` | Whisper size (`tiny.en` = faster, `small.en` = more accurate) |
 | `SILENCE_THRESHOLD` | `0.012` | RMS level counted as silence — raise it in noisy rooms |
 | `SILENCE_DURATION` | `1.2` | Seconds of quiet that end a recording |
+| `TTS_CHUNK_MIN_WORDS` | `30` | Reply words buffered before speech starts |
+| `LIVE_TRANSCRIBE_INTERVAL` | `1.0` | Seconds between live-transcript refreshes |
 | `MAC_SAY_VOICE` | system default | e.g. `"Samantha"`; list voices with `say -v '?'` |
 
 ## Architecture

@@ -20,9 +20,19 @@ class Recorder:
 
     def __init__(self):
         self._stop_requested = threading.Event()
+        self._blocks = []
+        self._blocks_lock = threading.Lock()
 
     def stop(self):
         self._stop_requested.set()
+
+    def snapshot(self):
+        """Audio captured so far (float32 mono). Safe to call from any
+        thread while record() runs - used for live transcription."""
+        with self._blocks_lock:
+            if not self._blocks:
+                return np.zeros(0, dtype=np.float32)
+            return np.concatenate(self._blocks).flatten()
 
     def record(self):
         """Blocking; run in a worker thread. Returns (audio, had_speech).
@@ -32,13 +42,14 @@ class Recorder:
         was ever heard (caller should discard the recording).
         """
         self._stop_requested.clear()
+        with self._blocks_lock:
+            self._blocks = []
         blocksize = int(config.SAMPLE_RATE * config.BLOCK_DURATION)
         blocks_queue = queue.Queue()
 
         def callback(indata, frames, time_info, status):
             blocks_queue.put(indata.copy())
 
-        blocks = []
         speech_detected = False
         silent_time = 0.0
         elapsed = 0.0
@@ -55,7 +66,8 @@ class Recorder:
                     block = blocks_queue.get(timeout=0.5)
                 except queue.Empty:
                     continue
-                blocks.append(block)
+                with self._blocks_lock:
+                    self._blocks.append(block)
                 elapsed += config.BLOCK_DURATION
 
                 rms = float(np.sqrt(np.mean(np.square(block))))
@@ -70,9 +82,9 @@ class Recorder:
                 if elapsed >= config.MAX_RECORD_SECONDS:
                     break
 
-        if not blocks:
-            return np.zeros(0, dtype=np.float32), False
-        audio = np.concatenate(blocks).flatten()
+        audio = self.snapshot()
+        if audio.size == 0:
+            return audio, False
 
         # Require a minimum amount of actual speech, not just a stray pop.
         min_samples = int(config.MIN_SPEECH_SECONDS * config.SAMPLE_RATE)

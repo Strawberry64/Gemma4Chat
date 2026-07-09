@@ -7,6 +7,7 @@ app functional with text-only replies.
 """
 
 import platform
+import queue
 import re
 import subprocess
 import threading
@@ -117,6 +118,79 @@ class NullEngine(TTSEngine):
 
     def stop(self):
         pass
+
+
+_SENTENCE_END_RE = re.compile(r"[.!?][\"')\]]*\s+")
+
+
+def split_for_speech(text, min_words):
+    """Split streamed text into a speakable chunk and a remainder.
+
+    Once text holds at least min_words words AND a sentence boundary,
+    returns (chunk_up_to_last_boundary, remainder). Otherwise returns
+    (None, text) - keep buffering.
+    """
+    if len(text.split()) < min_words:
+        return None, text
+    ends = [m.end() for m in _SENTENCE_END_RE.finditer(text)]
+    if not ends:
+        return None, text
+    end = ends[-1]
+    chunk = text[:end].strip()
+    if not chunk:
+        return None, text
+    return chunk, text[end:]
+
+
+class SpeechQueue:
+    """Serializes text chunks through a TTSEngine so speech can start
+    while more of the reply is still streaming in.
+
+    on_idle() is called (from the worker thread) whenever the queue
+    drains and the last chunk finishes - including after stop().
+    """
+
+    def __init__(self, engine, on_idle):
+        self._engine = engine
+        self._on_idle = on_idle
+        self._queue = queue.Queue()
+        self._busy = False
+        self._lock = threading.Lock()
+        threading.Thread(target=self._worker, daemon=True).start()
+
+    @property
+    def busy(self):
+        with self._lock:
+            return self._busy or not self._queue.empty()
+
+    def enqueue(self, text):
+        if not text.strip():
+            return
+        with self._lock:
+            self._busy = True
+        self._queue.put(text)
+
+    def stop(self):
+        """Discard pending chunks and interrupt the current one."""
+        try:
+            while True:
+                self._queue.get_nowait()
+        except queue.Empty:
+            pass
+        self._engine.stop()
+
+    def _worker(self):
+        while True:
+            text = self._queue.get()
+            done = threading.Event()
+            self._engine.speak(text, done.set)
+            done.wait()
+            with self._lock:
+                idle = self._queue.empty()
+                if idle:
+                    self._busy = False
+            if idle:
+                self._on_idle()
 
 
 def create_tts_engine():
